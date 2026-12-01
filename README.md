@@ -1,4 +1,4 @@
-# 台灣大學羽球冬令營 2027 — 報名網站
+# 台北羽球冬令營 2027 — 報名網站
 
 https://ntu-badminton.stayyounglab.com ｜ 隸屬 [Stay Young](https://stayyounglab.com)（[主站 repo](https://github.com/Ryan1109-d/stay-young-home)）
 

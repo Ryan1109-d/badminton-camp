@@ -1,5 +1,5 @@
 /**
- * 台灣大學羽球冬令營 2027 — Google Apps Script 後端
+ * 台北羽球冬令營 2027 — Google Apps Script 後端
  * （與足球營完全分開：請用新的 Google Sheet + 新的 Apps Script 部署）
  *
  * 部署步驟：
@@ -40,7 +40,7 @@ const CONFIG = {
   // 候補制開關。true＝超過 CAPACITY 就列候補（Ryan 2026-11-28 決定）。
   // 2026-11-23～11-28 之間是 false（一律正取），改回 false 就回到那個行為。
   WAITLIST_ENABLED: true,
-  CAMP_NAME: '台灣大學羽球冬令營 2027',
+  CAMP_NAME: '台北羽球冬令營 2027',
   CAMP_DATE: '2027/1/25（一）– 1/28（四）',
   REPLY_EMAIL: 'stayyoung985@gmail.com',
   // 早鳥截止（含當日）。此日期前完成報名者，不限身份適用優惠價
@@ -536,14 +536,14 @@ function sendConfirmEmail(data) {
 
 場地正式確認與開班確認前不會收取任何費用，請安心等候通知。
 若有任何問題，歡迎直接回覆本信。${lineSection()}
-Stay Young 台灣大學羽球冬令營
+Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
   MailApp.sendEmail({
     to: data.email,
     subject: subject,
     body: body,
     replyTo: CONFIG.REPLY_EMAIL,
-    name: 'Stay Young 台灣大學羽球冬令營'
+    name: 'Stay Young 台北羽球冬令營'
   });
 }
 /**
@@ -643,14 +643,14 @@ ${fullClause}${name} 報名的${slotText}目前列為備取。報名資訊如下
 ${switchBlock}
 如有任何疑問，歡迎回覆本信與我們聯繫。
 
-Stay Young 台灣大學羽球冬令營
+Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
   MailApp.sendEmail({
     to: data.email,
     subject: subject,
     body: body,
     replyTo: CONFIG.REPLY_EMAIL,
-    name: 'Stay Young 台灣大學羽球冬令營'
+    name: 'Stay Young 台北羽球冬令營'
   });
 }
 
@@ -699,7 +699,7 @@ function jsonResponse(obj) {
 // 指紋是 SHA-256 的前 8 碼，不可逆 → 不會洩漏 Sheet ID 或 LINE 邀請連結本身。
 // doGet 是公開端點（誰可以存取＝所有人），所以這裡只放不敏感的值。
 // ══════════════════════════════════════════
-const SCRIPT_VERSION = '2026-11-29';
+const SCRIPT_VERSION = '2026-12-01';
 
 /** 取字串的 SHA-256 前 8 碼（16 進位）。空值或仍是佔位字串回 'unset' */
 function fingerprint_(v) {
@@ -814,7 +814,7 @@ ${amt.hasReferrer ? '\n── 推薦人優惠 ──\n您填寫的推薦人：' 
 
 如需延長繳費期限或有任何問題，請直接回覆本信與我們聯繫。
 
-Stay Young 台灣大學羽球冬令營
+Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
 }
 
@@ -833,7 +833,7 @@ function previewPaymentNotice() {
             ? '⚠️ 目前收款資訊仍是測試值，正式寄送會被擋下。\n\n───────────\n\n'
             : '✅ 收款資訊已設定，正式寄送不會被擋。\n\n───────────\n\n') + body,
     replyTo: CONFIG.REPLY_EMAIL,
-    name: 'Stay Young 台灣大學羽球冬令營'
+    name: 'Stay Young 台北羽球冬令營'
   });
   return '預覽信已寄至 ' + CONFIG.REPLY_EMAIL;
 }
@@ -867,7 +867,7 @@ function sendPaymentNotice() {
       subject: `【${CONFIG.CAMP_NAME}】確定開班・繳費通知`,
       body: body,
       replyTo: CONFIG.REPLY_EMAIL,
-      name: 'Stay Young 台灣大學羽球冬令營'
+      name: 'Stay Young 台北羽球冬令營'
     };
     const notifyEmail = String(r[COL.EMAIL] || '').trim();
     if (notifyEmail && notifyEmail !== payerEmail) opts.bcc = notifyEmail;
@@ -922,14 +922,14 @@ safeText(r[COL.PAYER_NAME], 20) + ' 您好：\n' +
 '在那之前不需要做任何事。\n' +
 '\n' +
 '若需要收據或有任何問題，請直接回覆本信。' + lineSection() + '\n' +
-'Stay Young 台灣大學羽球冬令營\n' +
+'Stay Young 台北羽球冬令營\n' +
 CONFIG.REPLY_EMAIL;
     MailApp.sendEmail({
       to: to,
       subject: '【' + CONFIG.CAMP_NAME + '】繳費確認｜' + safeText(r[COL.STUDENT], 20) + ' 已完成報名',
       body: body,
       replyTo: CONFIG.REPLY_EMAIL,
-      name: 'Stay Young 台灣大學羽球冬令營'
+      name: 'Stay Young 台北羽球冬令營'
     });
     sheet.getRange(i + 1, SYSMSG_COL).setValue(
       (sysmsg ? sysmsg + '；' : '') + MARK + ' ' +
@@ -993,14 +993,14 @@ safeText(r[COL.STUDENT], 20) + ' 的候補已遞補成功，正式取得 ' +
 '您報名時填寫的資料我們都留著，不需要重新填表。\n' +
 '若這段時間已經另有安排、不再需要這個名額，請回覆本信告知，\n' +
 '我們會把名額讓給下一位候補的孩子。' + lineSection() + '\n' +
-'Stay Young 台灣大學羽球冬令營\n' +
+'Stay Young 台北羽球冬令營\n' +
 CONFIG.REPLY_EMAIL;
     MailApp.sendEmail({
       to: to,
       subject: '【' + CONFIG.CAMP_NAME + '】候補遞補成功通知',
       body: body,
       replyTo: CONFIG.REPLY_EMAIL,
-      name: 'Stay Young 台灣大學羽球冬令營'
+      name: 'Stay Young 台北羽球冬令營'
     });
     sheet.getRange(i + 1, SYSMSG_COL).setValue(
       (sysmsg ? sysmsg + '；' : '') + MARK + ' ' +
@@ -1054,7 +1054,7 @@ function buildPreCampMail(row) {
   const body =
 payer + ' 您好：\n' +
 '\n' +
-student + ' 報名的台灣大學羽球冬令營（' + slotScheduleText_(slot) + '）即將開始，\n' +
+student + ' 報名的台北羽球冬令營（' + slotScheduleText_(slot) + '）即將開始，\n' +
 '以下是開課前需要知道的事。\n' +
 '\n' +
 '■ 日期與時間\n' +
@@ -1096,9 +1096,9 @@ preCampLineSection_() +
 '如有任何問題，請回信至 ' + CONFIG.REPLY_EMAIL + '。\n' +
 '球場見！\n' +
 '\n' +
-'Stay Young 台灣大學羽球冬令營';
+'Stay Young 台北羽球冬令營';
 
-  return { subject: '【台大羽球冬令營】行前通知｜1/25（一）開課，請先看這封', body: body };
+  return { subject: '【台北羽球冬令營】行前通知｜1/25（一）開課，請先看這封', body: body };
 }
 
 /** 預覽：拿第一位「正取」的資料組信，只寄給自己。不寫 Sheet。永遠安全。 */
@@ -1119,7 +1119,7 @@ function previewPreCampNotice() {
           '（' + safeText(sample[COL.SLOT], 40) + '）\n' +
           '───────────\n\n' + mail.body,
     replyTo: CONFIG.REPLY_EMAIL,
-    name: 'Stay Young 台灣大學羽球冬令營'
+    name: 'Stay Young 台北羽球冬令營'
   });
   return '預覽信已寄至 ' + to;
 }
@@ -1142,7 +1142,7 @@ function sendPreCampNotice() {
         subject: mail.subject,
         body: mail.body,
         replyTo: CONFIG.REPLY_EMAIL,
-        name: 'Stay Young 台灣大學羽球冬令營'
+        name: 'Stay Young 台北羽球冬令營'
       });
     } catch (err) {
       // 寄失敗就不回填，下次重跑會再試一次
@@ -1210,7 +1210,7 @@ function dailyBackup() {
   const folder = getBackupFolder_();
   const src = DriveApp.getFileById(CONFIG.SHEET_ID);
   const stamp = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd');
-  const copy = src.makeCopy('【備份】台大羽球冬令營報名_' + stamp, folder);
+  const copy = src.makeCopy('【備份】台北羽球冬令營報名_' + stamp, folder);
 
   // ⚠️ 備份副本會繼承來源 Sheet 的共用設定。來源如果曾經開過「知道連結的人可查看」，
   //    副本就會跟著開，等於把整份報名個資多複製一份到外面看得到的地方。
