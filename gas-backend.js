@@ -19,12 +19,13 @@
  *    - 誰可以存取：所有人
  * 5. 複製 Web App URL，貼到 signup.html 的 GAS_URL
  *
- * 狀態欄位邏輯（2026-11-28 起：每時段上限 50，第 51 人起備取）：
+ * 狀態欄位邏輯（2026-11-28 起：每時段上限 50，第 51 人起候補）：
  * - Ryan 2026-11-28 決定，取代 11/23 的「不設上限、一律正取」。
  *   上午時段（整天班＋早上班）與下午時段（整天班＋下午班）各上限 CONFIG.CAPACITY＝50，
  *   超過就把狀態寫「候補」，並在信裡建議改報還有名額的那個時段。
  * - CONFIG.WAITLIST_ENABLED = true 就是這件事的開關（要回到一律正取改回 false）。
- * - ⚠️ 家長看到的字一律用「**備取**」；Sheet 的狀態值維持「候補」（舊資料、
+ * - ⚠️ 2026-12-08 Ryan 改：對家長一律用「**候補**」，不要再寫「備取」
+ * （備取聽起來像備用）。Sheet 的狀態值本來就是「候補」，兩邊現在一致（舊資料、
  *   sendPaymentNotice() 只挑「正取」、sendPromotionNotice() 都靠這個值，不要改）。
  *
  * 佔用數還是照時段算（整天班同時佔早上與下午）：
@@ -119,7 +120,7 @@ const VALID_SLOTS = [SLOT_AM, SLOT_FULL, SLOT_PM];
  * 回傳的 am / pm / full 是「各時段各自報了幾個人」（只算正取），
  * amOcc / pmOcc 才是拿來判斷額滿的佔用數；
  * amWait / pmWait 是候補隊長度（狀態「候補」者，整天班同樣兩隊都算），
- * 用來算家長信與通知信裡的「備取第 N 位」。
+ * 用來算家長信與通知信裡的「候補第 N 位」。
  * 「已取消通知」等其他狀態兩邊都不算，等於把名額讓出來。
  */
 function countSlots_(rows) {
@@ -271,7 +272,7 @@ function notifyOwner_(data, clean, status, seq, counts) {
   const body =
     CONFIG.CAMP_NAME + '\n' +
     '─────────────────\n' +
-    '狀態：' + status + '（' + (status === '候補' ? '備取順位第 ' : '該時段第 ') +
+    '狀態：' + status + '（' + (status === '候補' ? '候補順位第 ' : '該時段第 ') +
       seq + ' 位｜早上 ' + counts.amOcc +
       '、下午 ' + counts.pmOcc + (CONFIG.WAITLIST_ENABLED
         ? '，每時段上限 ' + CONFIG.CAPACITY : '，不設上限') + '）\n' +
@@ -453,7 +454,7 @@ function doPost(e) {
     const counts = countSlots_(rows);
     const isWaitlist = isWaitlisted_(clean.slot, counts);
     const status = isWaitlist ? '候補' : '正取';
-    // 候補的「第 N 位」要用備取順位（跟家長信同一個算法、同一份 counts，
+    // 候補的「第 N 位」要用候補順位（跟家長信同一個算法、同一份 counts，
     // 兩封信的 N 才不會打架）；正取才是該時段的佔用序。
     const seq = isWaitlist
       ? waitRank_(waitlistContext_(clean.slot, counts), counts)
@@ -571,14 +572,14 @@ function waitlistContext_(slot, c) {
 }
 
 /**
- * 備取順位 N（2026-11-29 Ryan 核准）。
+ * 候補順位 N（2026-11-29 Ryan 核准）。
  *
  * 同一個額滿時段排同一隊：
  *   上午隊 ＝ 早上班 ＋ 整天班 裡狀態「候補」的人
  *   下午隊 ＝ 下午班 ＋ 整天班 裡狀態「候補」的人
  * Sheet 本來就按報名時間往下長，所以「隊伍長度 + 1」就是報名順序裡的順位。
  * counts 是在寫入這一筆之前算的（doPost 先讀後寫），所以不含本筆 —— 這點不能改，
- * 一旦改成寫入後再算，第一位備取就會變成「第 2 位」。
+ * 一旦改成寫入後再算，第一位候補就會變成「第 2 位」。
  * 整天班兩邊都滿時取兩隊較大者：兩隊都得排到才遞補得上，對家長要說慢的那個。
  */
 function waitRank_(ctx, c) {
@@ -591,10 +592,10 @@ function waitRank_(ctx, c) {
 }
 
 /**
- * 備取通知信（某個時段額滿）。
+ * 候補通知信（某個時段額滿）。
  * 文案為 Ryan 2026-11-29 14:36 核准的正式版（取代 11-28 那版口語稿），
- * 分「報名資訊／備取說明／另一時段名額」三段，並附備取順位。
- * ⚠️ 對家長一律說「備取」，不要說「候補」（Sheet 的狀態值才是「候補」）。
+ * 分「報名資訊／候補說明／另一時段名額」三段，並附候補順位。
+ * ⚠️ 對家長一律說「候補」（2026-12-08 Ryan 改，以前寫「備取」）。Sheet 的狀態值也是「候補」，兩邊一致。
  * ⚠️ 這封信是核准過的文案，不要順手改字；要改先回日誌問 Ryan。
  * counts 可以省略（極端防護），省略就不附順位、也不附「另一時段名額」那段。
  */
@@ -605,13 +606,13 @@ function sendWaitlistEmail(data, clean, counts) {
   const ctx = counts ? waitlistContext_(slotKey, counts)
                      : { fullLabel: '該', bothFull: false, otherSlot: null };
   const rank = counts ? waitRank_(ctx, counts) : null;
-  const subject = `【${CONFIG.CAMP_NAME}】報名結果通知（備取）`;
+  const subject = `【${CONFIG.CAMP_NAME}】報名結果通知（候補）`;
   // 兩邊都滿要寫「皆已額滿」，單邊滿才是「已額滿」
   const fullClause = ctx.bothFull
     ? `由於本營隊${ctx.fullLabel}時段名額皆已額滿，`
     : `由於本營隊${ctx.fullLabel}時段名額已額滿，`;
   // 算不出順位時寧可不寫，也不要寫一個假的「第 1 位」
-  const rankText = rank ? `（目前為${ctx.fullLabel}時段備取第 ${rank} 位）` : '';
+  const rankText = rank ? `（目前為${ctx.fullLabel}時段候補第 ${rank} 位）` : '';
   // 整天班改半天班是「換方案」，費用會從全天價變半天價 —— 這句一定要講，
   // 不能讓家長答應之後才在繳費通知上看到金額變了。半天換半天則同價，不用提。
   const feeNote = (slotKey === SLOT_FULL) ? '改為半天班後，費用將依半天班收費標準計算。' : '';
@@ -620,7 +621,7 @@ function sendWaitlistEmail(data, clean, counts) {
     ? `
 ── 另一時段名額 ──
 目前${ctx.otherSlot}尚有名額，課程同樣涵蓋基本練習至實戰，並提供 08:00–18:00 彈性接送。如您希望改報此時段，請直接回覆本信告知，我們將為您更改並列為正取。${feeNote}
-若您希望維持原時段備取，無需回覆。
+若您希望維持原時段候補，無需回覆。
 `
     : '';
   const body =
@@ -628,17 +629,17 @@ function sendWaitlistEmail(data, clean, counts) {
 
 感謝您為 ${name} 報名「${CONFIG.CAMP_NAME}」，我們已收到您的報名資料。
 
-${fullClause}${name} 報名的${slotText}目前列為備取。報名資訊如下：
+${fullClause}${name} 報名的${slotText}目前列為候補。報名資訊如下：
 
 ── 報名資訊 ──
 營隊：${CONFIG.CAMP_NAME}（${safeText(data.session, 40)}）
 學員：${name}
 報名時段：${slotText}
-報名結果：備取${rankText}
+報名結果：候補${rankText}
 
-── 備取說明 ──
-1. 備取期間不收取任何費用。
-2. 正取學員若未於繳費期限內完成繳費，我們將依備取順位，以 email 通知遞補；順位可能因其他家長改報或取消而提前，實際遞補以通知為準。
+── 候補說明 ──
+1. 候補期間不收取任何費用。
+2. 正取學員若未於繳費期限內完成繳費，我們將依候補順位，以 email 通知遞補；順位可能因其他家長改報或取消而提前，實際遞補以通知為準。
 3. 收到遞補通知後，請於通知所載期限內完成繳費，即完成錄取。
 ${switchBlock}
 如有任何疑問，歡迎回覆本信與我們聯繫。
@@ -655,25 +656,25 @@ ${CONFIG.REPLY_EMAIL}`;
 }
 
 /**
- * 預覽備取信：只寄範例給自己，不讀 Sheet、不動任何資料、不送測試報名。
- * 四種情境各寄一封，確認文案、備取順位、以及「另一時段名額」那段的開關都對。
+ * 預覽候補信：只寄範例給自己，不讀 Sheet、不動任何資料、不送測試報名。
+ * 四種情境各寄一封，確認文案、候補順位、以及「另一時段名額」那段的開關都對。
  * 第四封刻意用「整天班、只有上午滿」，驗證半天班的費用說明句會出現。
  */
 function previewWaitlistEmail() {
   const sample = { studentName: '王小華（範例）', session: '第一梯 2027/1/25–1/28',
                    email: CONFIG.REPLY_EMAIL };
   const cases = [
-    ['上午滿、下午還有位（備取第 3 位）',       SLOT_AM,   { amOcc: 50, pmOcc: 30, amWait: 2, pmWait: 0 }],
-    ['下午滿、上午還有位（備取第 2 位）',       SLOT_PM,   { amOcc: 44, pmOcc: 50, amWait: 0, pmWait: 1 }],
-    ['整天班、兩邊都滿（備取第 6 位、無改報段）', SLOT_FULL, { amOcc: 50, pmOcc: 50, amWait: 3, pmWait: 5 }],
-    ['整天班、只有上午滿（備取第 1 位、含費用說明）', SLOT_FULL, { amOcc: 50, pmOcc: 30, amWait: 0, pmWait: 0 }]
+    ['上午滿、下午還有位（候補第 3 位）',       SLOT_AM,   { amOcc: 50, pmOcc: 30, amWait: 2, pmWait: 0 }],
+    ['下午滿、上午還有位（候補第 2 位）',       SLOT_PM,   { amOcc: 44, pmOcc: 50, amWait: 0, pmWait: 1 }],
+    ['整天班、兩邊都滿（候補第 6 位、無改報段）', SLOT_FULL, { amOcc: 50, pmOcc: 50, amWait: 3, pmWait: 5 }],
+    ['整天班、只有上午滿（候補第 1 位、含費用說明）', SLOT_FULL, { amOcc: 50, pmOcc: 30, amWait: 0, pmWait: 0 }]
   ];
   cases.forEach(function (cs) {
     const d = { studentName: sample.studentName, session: sample.session,
                 slot: cs[1], email: sample.email };
     sendWaitlistEmail(d, { slot: cs[1] }, cs[2]);
   });
-  return '已寄出 ' + cases.length + ' 封預覽備取信到 ' + CONFIG.REPLY_EMAIL +
+  return '已寄出 ' + cases.length + ' 封預覽候補信到 ' + CONFIG.REPLY_EMAIL +
          '\n（情境：' + cases.map(function (c) { return c[0]; }).join('／') + '）';
 }
 /** 統一 JSON 回應 */
@@ -699,7 +700,7 @@ function jsonResponse(obj) {
 // 指紋是 SHA-256 的前 8 碼，不可逆 → 不會洩漏 Sheet ID 或 LINE 邀請連結本身。
 // doGet 是公開端點（誰可以存取＝所有人），所以這裡只放不敏感的值。
 // ══════════════════════════════════════════
-const SCRIPT_VERSION = '2026-12-01b';
+const SCRIPT_VERSION = '2026-12-08';
 
 /** 取字串的 SHA-256 前 8 碼（16 進位）。空值或仍是佔位字串回 'unset' */
 function fingerprint_(v) {
