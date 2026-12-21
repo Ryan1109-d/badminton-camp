@@ -61,12 +61,15 @@ const CONFIG = {
   //    （這是可公開加入的邀請網址，落在公開 repo 等於任何人都能加進家長群）。
   //    維持佔位字串時，確認信會自動略過整段 LINE 說明，不會寄出壞掉的連結。
   LINE_GROUP_URL: 'YOUR_LINE_GROUP_URL_HERE',
-  // ⚠️ 收款資訊：以下為測試值。只要任何一項還是「（測試）」開頭，
-  //    sendPaymentNotice() 會拒絕寄給家長，只寄預覽給自己。
+  // ⚠️ 收款資訊：真值只填在 Apps Script，不要 commit 進 public repo
+  //    （Ryan 2026-12-21 決定）。帳號本身不是鑰匙、本來也要給家長，
+  //    但公開在 repo 裡可被搜到，等於幫別人做「假收款帳號」文宣省事。
+  //    真值見 _Apps Script 貼上用/badminton-camp_gas-backend_已填值.js。
+  //    只要任何一項還是「（測試）」開頭，sendPaymentNotice() 會拒絕寄給家長，只寄預覽給自己。
   PAYMENT: {
-    BANK: '國泰世華銀行 013',
-    ACCOUNT_NAME: '（測試）戶名尚未設定',   // ⚠️ 換成真實戶名後才會開始寄繳費通知
-    ACCOUNT_NO: '699522993691',
+    BANK: '（測試）銀行尚未設定',
+    ACCOUNT_NAME: '（測試）戶名尚未設定',
+    ACCOUNT_NO: '（測試）帳號尚未設定',
     DEADLINE_DAYS: 5
   }
 };
