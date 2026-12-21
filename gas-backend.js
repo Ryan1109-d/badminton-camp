@@ -67,7 +67,7 @@ const CONFIG = {
     BANK: '國泰世華銀行 013',
     ACCOUNT_NAME: '（測試）戶名尚未設定',   // ⚠️ 換成真實戶名後才會開始寄繳費通知
     ACCOUNT_NO: '699522993691',
-    DEADLINE_DAYS: 7
+    DEADLINE_DAYS: 5
   }
 };
 // 欄位索引（0-based，對應 Sheet 欄位順序）
@@ -235,6 +235,15 @@ function checkSetup() {
   }
   out.push(paymentIsPlaceholder() ? '⚠️ 收款資訊仍是測試值，繳費通知會被擋下'
                                   : '✅ 收款資訊已設定，繳費通知可正常寄出');
+  try {
+    const aliases = GmailApp.getAliases();
+    out.push(aliases.indexOf(CONFIG.REPLY_EMAIL) >= 0
+      ? '✅ 寄件別名 ' + CONFIG.REPLY_EMAIL + ' 已設定，家長信會以這個身分寄出'
+      : '❌ 寄件別名 ' + CONFIG.REPLY_EMAIL + ' 不存在（目前：' + (aliases.join('、') || '無') +
+        '）→ 所有家長信都會被擋下不寄');
+  } catch (e) {
+    out.push('❌ 讀不到寄件別名（Gmail 權限可能還沒授權）：' + e.message);
+  }
   out.push(VENUE_CONFIRMED ? '✅ 場地已正式確認（VENUE_CONFIRMED=true），繳費通知可寄送'
                            : '⏸ 場地尚待校方正式確認（VENUE_CONFIRMED=false），繳費通知會被擋下 — 這是刻意的');
   const msg = out.join('\n');
@@ -254,6 +263,36 @@ function lineSection() {
          '請加入本營隊的 LINE 家長社群，開班通知、繳費提醒與每日花絮都會在這裡發布：\n' +
          url + '\n' +
          '※ 此連結僅提供給已報名的家長，請勿轉發給無關人士。' + '\n';
+}
+
+/**
+ * 寄件統一入口（Ryan 2026-12-21 定）：所有對外信件一律以 stayyoung985 的身分寄出。
+ * 參數沿用 MailApp.sendEmail 的物件寫法（to / subject / body / name / bcc …），
+ * 內部改用 GmailApp.sendEmail —— 只有 GmailApp 支援 from（寄件別名）。
+ * 別名不存在就 throw、整封不寄：寧可寄不出去，也不要用 ryanch1109 的身分寄給家長。
+ */
+let ALIAS_OK_ = false;
+function assertSenderAlias_() {
+  if (ALIAS_OK_) return;
+  const from = CONFIG.REPLY_EMAIL;
+  const aliases = GmailApp.getAliases();
+  if (aliases.indexOf(from) < 0) {
+    throw new Error('寄件別名「' + from + '」不在這個帳號的別名清單裡（目前：' +
+      (aliases.join('、') || '無') + '）。為避免用錯身分寄信給家長，已中止寄送、沒有寄出任何信。\n' +
+      'Gmail 設定 → 帳戶 → 以另一個地址寄信，新增並驗證 ' + from + ' 之後再執行。');
+  }
+  ALIAS_OK_ = true;
+}
+
+function sendMail_(opts) {
+  assertSenderAlias_();
+  const o = {};
+  Object.keys(opts).forEach(function (k) {
+    if (k !== 'to' && k !== 'subject' && k !== 'body') o[k] = opts[k];
+  });
+  o.from    = CONFIG.REPLY_EMAIL;
+  o.replyTo = CONFIG.REPLY_EMAIL;
+  GmailApp.sendEmail(opts.to, opts.subject, opts.body, o);
 }
 
 /**
@@ -539,7 +578,7 @@ function sendConfirmEmail(data) {
 若有任何問題，歡迎直接回覆本信。${lineSection()}
 Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
-  MailApp.sendEmail({
+  sendMail_({
     to: data.email,
     subject: subject,
     body: body,
@@ -646,7 +685,7 @@ ${switchBlock}
 
 Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
-  MailApp.sendEmail({
+  sendMail_({
     to: data.email,
     subject: subject,
     body: body,
@@ -700,7 +739,7 @@ function jsonResponse(obj) {
 // 指紋是 SHA-256 的前 8 碼，不可逆 → 不會洩漏 Sheet ID 或 LINE 邀請連結本身。
 // doGet 是公開端點（誰可以存取＝所有人），所以這裡只放不敏感的值。
 // ══════════════════════════════════════════
-const SCRIPT_VERSION = '2026-12-08';
+const SCRIPT_VERSION = '2026-12-21';
 
 /** 取字串的 SHA-256 前 8 碼（16 進位）。空值或仍是佔位字串回 'unset' */
 function fingerprint_(v) {
@@ -793,12 +832,12 @@ function buildPaymentBody(studentName, session, slot, amt) {
   const dueStr = Utilities.formatDate(due, 'Asia/Taipei', 'yyyy/MM/dd');
   return `您好：
 
-${CONFIG.CAMP_NAME} 已達開班標準，確定開班！
+${CONFIG.CAMP_NAME} 場地已確認、確定開班！
 以下是 ${studentName} 的繳費資訊，敬請於期限內完成轉帳。
 
 ── 費用明細 ──
 梯次：${session}
-時段：${slot}（${amt.slotLabel}）
+時段：${slot}
 原價：NT$ ${amt.listPrice}
 ${amt.breakdown.length ? amt.breakdown.map(x => '　' + x).join('\n') + '\n' : ''}營隊費用：NT$ ${amt.base}${amt.meal ? '\n代訂午餐：NT$ ' + amt.meal + '（四天）' : ''}
 應繳總額：NT$ ${amt.total}
@@ -807,13 +846,17 @@ ${amt.hasReferrer ? '\n── 推薦人優惠 ──\n您填寫的推薦人：' 
 銀行：${p.BANK}
 戶名：${p.ACCOUNT_NAME}
 帳號：${p.ACCOUNT_NO}
+轉帳時請於備註欄填寫學員姓名；兄弟姊妹可合併一筆轉帳。
+
 繳費期限：${dueStr}（收到通知後 ${p.DEADLINE_DAYS} 天內）
+※ 因需保留時間讓候補學員遞補，繳費期限為 ${p.DEADLINE_DAYS} 天，敬請見諒。
 
 ── 完成轉帳後 ──
-請直接回覆本信，告知「轉帳帳號末五碼」與「轉帳日期」，
+請直接回覆本信，告知「轉帳帳號末五碼」與「轉帳日期」（合併轉帳請列出所有學員姓名），
 我們核帳後會回覆確認，即完成報名程序。
 
-如需延長繳費期限或有任何問題，請直接回覆本信與我們聯繫。
+如有任何問題，請直接回覆本信。
+本營隊無法開立統一發票，如需收據請回信告知。
 
 Stay Young 台北羽球冬令營
 ${CONFIG.REPLY_EMAIL}`;
@@ -827,7 +870,7 @@ function previewPaymentNotice() {
                 label: '早鳥優惠價' };
   const body = buildPaymentBody('王小華（範例）', '第一梯 2027/1/25–1/28',
                                 SLOT_FULL, amt);
-  MailApp.sendEmail({
+  sendMail_({
     to: CONFIG.REPLY_EMAIL,
     subject: `【預覽】${CONFIG.CAMP_NAME} 繳費通知信`,
     body: (paymentIsPlaceholder()
@@ -872,7 +915,7 @@ function sendPaymentNotice() {
     };
     const notifyEmail = String(r[COL.EMAIL] || '').trim();
     if (notifyEmail && notifyEmail !== payerEmail) opts.bcc = notifyEmail;
-    MailApp.sendEmail(opts);
+    sendMail_(opts);
     sheet.getRange(i + 1, NOTICE_COL)
          .setValue(Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'));
     sent++;
@@ -888,8 +931,15 @@ function sendPaymentNotice() {
 // 先自行核對銀行入帳，再執行；本函式不碰金額、不判定是否真的收到錢。
 // 重跑保護：寄過會在「系統訊息」留註記，再跑會直接擋下。
 // ══════════════════════════════════════════
-function sendPaymentConfirm(studentName) {
+/**
+ * @param {string} studentName Sheet 上的學員姓名（完全一致）
+ * @param {string|Date} [paidDate] 實際收款日期，例如 '2026/12/23'；未傳就用執行當天
+ */
+function sendPaymentConfirm(studentName, paidDate) {
   if (!studentName) throw new Error('請傳入學員姓名，例如 sendPaymentConfirm("張小明")');
+  const paid = paidDate ? new Date(paidDate) : new Date();
+  if (isNaN(paid.getTime())) throw new Error('收款日期看不懂：' + paidDate + '　請用 2026/12/23 這種格式。');
+  const paidStr = Utilities.formatDate(paid, 'Asia/Taipei', 'yyyy/MM/dd');
   const sheet = getSheet_();
   const rows  = sheet.getDataRange().getValues();
   const MARK  = '繳費確認信已寄';
@@ -913,6 +963,7 @@ safeText(r[COL.PAYER_NAME], 20) + ' 您好：\n' +
 '日期：' + CONFIG.CAMP_DATE + '\n' +
 '時段：' + safeText(r[COL.SLOT], 40) + '\n' +
 '實收金額：NT$ ' + amt.total + '\n' +
+'收款日期：' + paidStr + '\n' +
 (amt.hasReferrer
   ? '\n※ 您填寫的推薦人優惠 NT$ ' + amt.refundable + ' 未含在上方金額內，\n' +
     '　 將於開課第一天在報到處以現金退還，不需另外申請。\n'
@@ -922,10 +973,12 @@ safeText(r[COL.PAYER_NAME], 20) + ' 您好：\n' +
 '開課前我們會再寄一封行前通知信，說明當天時間、地點與需要準備的東西。\n' +
 '在那之前不需要做任何事。\n' +
 '\n' +
-'若需要收據或有任何問題，請直接回覆本信。' + lineSection() + '\n' +
+'本營隊無法開立統一發票，如需收據請直接回覆本信。\n' +
+'如有任何問題，也歡迎直接回覆本信。\n' +
+'\n' +
 'Stay Young 台北羽球冬令營\n' +
 CONFIG.REPLY_EMAIL;
-    MailApp.sendEmail({
+    sendMail_({
       to: to,
       subject: '【' + CONFIG.CAMP_NAME + '】繳費確認｜' + safeText(r[COL.STUDENT], 20) + ' 已完成報名',
       body: body,
@@ -935,7 +988,8 @@ CONFIG.REPLY_EMAIL;
     sheet.getRange(i + 1, SYSMSG_COL).setValue(
       (sysmsg ? sysmsg + '；' : '') + MARK + ' ' +
       Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'));
-    return '✅ 繳費確認信已寄給 ' + to + '（' + studentName + '，NT$ ' + amt.total + '）';
+    return '✅ 繳費確認信已寄給 ' + to + '（' + studentName + '，NT$ ' + amt.total +
+           '，收款日期 ' + paidStr + '）';
   }
   return '❌ 找不到學員「' + studentName + '」。請確認姓名與 Sheet 上完全一致。';
 }
@@ -996,7 +1050,7 @@ safeText(r[COL.STUDENT], 20) + ' 的候補已遞補成功，正式取得 ' +
 '我們會把名額讓給下一位候補的孩子。' + lineSection() + '\n' +
 'Stay Young 台北羽球冬令營\n' +
 CONFIG.REPLY_EMAIL;
-    MailApp.sendEmail({
+    sendMail_({
       to: to,
       subject: '【' + CONFIG.CAMP_NAME + '】候補遞補成功通知',
       body: body,
@@ -1112,7 +1166,7 @@ function previewPreCampNotice() {
   if (!sample) throw new Error('目前沒有狀態為「正取」的報名，無法產生預覽。');
   const mail = buildPreCampMail(sample);
   const to = Session.getEffectiveUser().getEmail();
-  MailApp.sendEmail({
+  sendMail_({
     to: to,
     subject: '【預覽】' + mail.subject,
     body: '這是預覽，只寄給你自己，Sheet 沒有被寫入任何資料。\n' +
@@ -1138,7 +1192,7 @@ function sendPreCampNotice() {
     if (!to) { skipped++; continue; }
     const mail = buildPreCampMail(r);
     try {
-      MailApp.sendEmail({
+      sendMail_({
         to: to,
         subject: mail.subject,
         body: mail.body,
@@ -1438,7 +1492,7 @@ function sendCancelNotice(sessionName) {
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][COL.SESSION]).trim() !== String(sessionName).trim()) continue;
     if (String(rows[i][COL.STATUS]).trim() === '已取消通知') continue;
-    MailApp.sendEmail({
+    sendMail_({
       to: rows[i][COL.EMAIL],
       subject: '【' + CONFIG.CAMP_NAME + '】' + sessionName + ' 未達開班人數通知',
       body:
