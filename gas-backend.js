@@ -10,6 +10,10 @@
  *       ・第 17 欄「飲食禁忌」插在「午餐」與「狀態」之間
  *       ・第 28 欄「行前通知」插在「繳費通知」與「系統訊息」之間
  *
+ *    ⚠️ 2026-12-23 Ryan 手動加了第 30 欄「已收款（Ryan 勾）」（打勾框）與第 31 欄
+ *       「應收金額（含午餐）」（AE1 一條整欄公式）。兩欄都不由 appendRow 寫入，
+ *       但 autoConfirmPaid() 靠第 30 欄的勾決定要不要寄繳費確認信。
+ *
  *    ⚠️ 2026-08-17 新增第 15 欄「推薦人」。若 Sheet 已有報名資料，
  *       請用「插入 1 欄」而不是直接改標題，否則第 15 欄之後的既有資料會全部錯位。
  * 2. Sheet 上方選 擴充功能 → Apps Script，貼上本檔案全部內容
@@ -98,12 +102,24 @@ const VENUE_CONFIRMED  = true;                               // ← 場地確認
 const VENUE_DEADLINE   = new Date('2026-12-25T23:59:59+08:00');  // 校方正式確認日
 const SYSMSG_COL  = 29;   // 系統訊息（1-based）
 
+// 第 30、31 欄是 Ryan 2026-12-23 手動加的人工欄位，不由 appendRow 寫入：
+//   AD 已收款（Ryan 勾）    打勾框。打勾 ＝ 確認入帳，autoConfirmPaid() 只信這個勾。
+//   AE 應收金額（含午餐）   AE1 一條整欄公式，只輸出到有姓名的列 —— 不要寫入、不要整欄預填。
+// ⚠️ 2026-12-23 曾把 AD2:AD996 整欄預填 FALSE，appendRow 因此以為資料到第 996 列，
+//    當晚兩筆新報名被寫到第 997、998 列。打勾框只在 doPost 寫完的那一列建。
+const PAID_COL    = 30;   // 已收款（Ryan 勾）（1-based）
+const AMOUNT_COL  = 31;   // 應收金額（含午餐）（1-based，公式欄，程式不寫）
+
 // 標題列應有的 27 欄，順序即寫入順序。checkSetup() 會拿它逐欄比對。
 const EXPECTED_HEADERS = [
   '報名時間','梯次','時段','學員姓名','性別','年齡','年級','收信信箱','緊急聯絡人','緊急聯絡人電話',
   '繳款人姓名','繳款人電話','繳款人信箱','優惠身份','推薦人','午餐','飲食禁忌','狀態','團報成員','衣服尺寸',
   '備註','照片同意','健康狀況','健康說明','緊急醫療授權','法定代理人聲明','繳費通知','行前通知','系統訊息'
 ];
+
+// 第 30、31 欄：人工加的，不在 appendRow 的寫入範圍，所以跟 EXPECTED_HEADERS 分開放。
+// checkSetup() 會檢查它們在不在、標題對不對；autoConfirmPaid() 也靠標題確認自己讀對欄。
+const MANUAL_HEADERS = ['已收款（Ryan 勾）', '應收金額（含午餐）'];
 
 // ⚠️ 以下字串必須與 signup.html 的 <input name="slot"> option value 逐字一致，
 //    改前端選項時要同步改這裡，否則合法報名會被擋。
@@ -213,11 +229,16 @@ function checkSetup() {
       out.push('✅ 分頁「' + CONFIG.SHEET_NAME + '」存在');
       const lastCol = sheet.getLastColumn();
       const headers = lastCol ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : [];
-      out.push((headers.length === EXPECTED_HEADERS.length ? '✅' : '❌') +
-               ' 標題列欄數 ' + headers.length + '（應為 ' + EXPECTED_HEADERS.length + '）');
-      EXPECTED_HEADERS.forEach(function (h, i) {
+      out.push((headers.length >= EXPECTED_HEADERS.length ? '✅' : '❌') +
+               ' 標題列欄數 ' + headers.length + '（程式寫入 ' + EXPECTED_HEADERS.length +
+               ' 欄，第 ' + PAID_COL + '、' + AMOUNT_COL + ' 欄是人工欄位）');
+      EXPECTED_HEADERS.concat(MANUAL_HEADERS).forEach(function (h, i) {
         const actual = String(headers[i] == null ? '' : headers[i]).trim();
-        if (actual !== h) {
+        if (actual === h) return;
+        if (i >= EXPECTED_HEADERS.length && actual === '') {
+          out.push('   ⚠️ 第 ' + (i + 1) + ' 欄「' + h + '」還沒加' +
+                   (i + 1 === PAID_COL ? ' → Sheet 打勾不會觸發確認信' : ''));
+        } else {
           out.push('   ⚠️ 第 ' + (i + 1) + ' 欄應為「' + h + '」，實際是「' + (actual || '(空白)') + '」');
         }
       });
@@ -245,6 +266,18 @@ function checkSetup() {
         '）→ 所有家長信都會被擋下不寄');
   } catch (e) {
     out.push('❌ 讀不到寄件別名（Gmail 權限可能還沒授權）：' + e.message);
+  }
+  try {
+    const trig = ScriptApp.getProjectTriggers().filter(function (t) {
+      return t.getHandlerFunction() === 'autoConfirmPaid';
+    }).length;
+    out.push(trig === 1
+      ? '✅ 收款確認信自動寄送已啟用（每小時檢查一次 AD 欄的勾）'
+      : trig === 0
+        ? '❌ autoConfirmPaid 觸發器不存在 → Sheet 打勾不會自動寄信，請執行 installAutoConfirmTrigger()'
+        : '⚠️ autoConfirmPaid 觸發器有 ' + trig + ' 個（應該只有 1 個）→ 重跑 installAutoConfirmTrigger() 清乾淨');
+  } catch (e) {
+    out.push('❌ 讀不到觸發器清單（權限可能還沒授權）：' + e.message);
   }
   out.push(VENUE_CONFIRMED ? '✅ 場地已正式確認（VENUE_CONFIRMED=true），繳費通知可寄送'
                            : '⏸ 場地尚待校方正式確認（VENUE_CONFIRMED=false），繳費通知會被擋下 — 這是刻意的');
@@ -514,6 +547,14 @@ function doPost(e) {
     ]);
     // Sheets 會吃掉電話開頭的 0，寫完立刻把那幾格改成純文字再寫回去
     writePhonesAsText_(sheet, sheet.getLastRow(), clean);
+    // AD「已收款」：只在剛寫入的這一列建打勾框並設 false。
+    // ⚠️ 絕對不要整欄預填 —— 見 PAID_COL 上方註解（2026-12-23 的第 997 列事故）。
+    // 失敗不影響報名：Ryan 自己在 Sheet 上補打勾框即可。
+    try {
+      sheet.getRange(sheet.getLastRow(), PAID_COL).insertCheckboxes().setValue(false);
+    } catch (cbErr) {
+      Logger.log('AD 打勾框建立失敗（不影響報名）：' + cbErr);
+    }
     const tWrite = Date.now();
     // ---- 寫入成功，此時才記錄冷卻與流量計數 ----
     cache.put(rateKey, '1', 600);
@@ -748,7 +789,7 @@ function jsonResponse(obj) {
 // 指紋是 SHA-256 的前 8 碼，不可逆 → 不會洩漏 Sheet ID 或 LINE 邀請連結本身。
 // doGet 是公開端點（誰可以存取＝所有人），所以這裡只放不敏感的值。
 // ══════════════════════════════════════════
-const SCRIPT_VERSION = '2026-12-21';
+const SCRIPT_VERSION = '2026-12-24';
 
 /** 取字串的 SHA-256 前 8 碼（16 進位）。空值或仍是佔位字串回 'unset' */
 function fingerprint_(v) {
@@ -933,6 +974,72 @@ function sendPaymentNotice() {
 }
 
 // ══════════════════════════════════════════
+// 繳費確認信
+//
+// 手動版 sendPaymentConfirm('姓名')：核對完某一筆入帳，單獨補寄。
+// 自動版 autoConfirmPaid()：每小時掃 AD 欄的勾，把還沒寄的寄掉（Ryan 2026-12-23 定）。
+// 兩邊共用下面這兩支，文案只有一份。
+// ══════════════════════════════════════════
+
+/**
+ * 推薦人算不算數：名字要真的出現在報名名單上，而且狀態是「正取」。
+ * Ryan 2026-12-23 定：確認信裡那句「開課第一天現金退還」是對家長的承諾，
+ * 只在查得到推薦人的時候才寫，不要先承諾了再回頭說不算。
+ * calcAmount() 只看欄位有沒有填，不做這層查證 —— 轉帳金額本來就不含這筆折抵。
+ */
+function referrerIsValid_(rows, refName) {
+  const ref = String(refName == null ? '' : refName).trim();
+  if (!ref || ref === '—') return false;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][COL.STUDENT] || '').trim() === ref &&
+        String(rows[i][COL.STATUS]  || '').trim() === '正取') return true;
+  }
+  return false;
+}
+
+/**
+ * 繳費確認信內文。文案 Ryan 2026-12-23 定稿。
+ * @param {string} payerName 繳款人姓名
+ * @param {Array}  items     同一位繳款人要合併寄的孩子 [{name, slot, total, refundable}]
+ *                           一個孩子＝單人版；兩個以上一人一行再給總額（例：許以澄＋許以臻）
+ * @param {string} paidStr   收款日期 yyyy/MM/dd
+ */
+function buildPaidConfirmBody_(payerName, items, paidStr) {
+  const names  = items.map(function (x) { return x.name; }).join('、');
+  const sum    = items.reduce(function (a, x) { return a + x.total; }, 0);
+  const refund = items.reduce(function (a, x) { return a + x.refundable; }, 0);
+  const detail = items.length === 1
+    ? '時段：' + items[0].slot + '\n' +
+      '實收金額：NT$ ' + items[0].total + '\n'
+    : items.map(function (x) {
+        return '　' + x.name + '　' + x.slot + '　NT$ ' + x.total;
+      }).join('\n') + '\n' +
+      '實收總額：NT$ ' + sum + '\n';
+  return (payerName ? payerName + ' 您好：' : '您好：') + '\n' +
+'\n' +
+'已收到 ' + names + ' 的營隊費用，報名程序完成，正式錄取！\n' +
+'\n' +
+'── 報名資訊 ──\n' +
+'營隊：' + CONFIG.CAMP_NAME + '\n' +
+'日期：' + CONFIG.CAMP_DATE + '\n' +
+detail +
+'收款日期：' + paidStr + '\n' +
+(refund
+  ? '\n※ 推薦人優惠 NT$ ' + refund + ' 未含在上方金額內，將於開課第一天在報到處以現金退還。\n'
+  : '') +
+'\n' +
+'── 接下來 ──\n' +
+'之後的上課通知、注意事項與每日照片，都會在 LINE 家長群組公告，請留意群組訊息；\n' +
+'開營前一週也會再寄一封行前通知信。在那之前不需要做任何事。\n' +
+'\n' +
+'本營隊無法開立統一發票，如需收據請直接回覆本信。\n' +
+'如有任何問題，也歡迎直接回覆本信。\n' +
+'\n' +
+'Stay Young 台北羽球冬令營\n' +
+CONFIG.REPLY_EMAIL;
+}
+
+// ══════════════════════════════════════════
 // 繳費確認信（收到轉帳後手動執行）
 //
 // 繳費通知裡向家長承諾「我們核帳後會回覆確認」。這支就是那封確認。
@@ -962,34 +1069,16 @@ function sendPaymentConfirm(studentName, paidDate) {
     const to = String(r[COL.PAYER_EMAIL] || '').trim() || String(r[COL.EMAIL] || '').trim();
     if (!to) return '❌ 找到 ' + studentName + '，但沒有可寄送的信箱。';
     const amt = calcAmount(r);
-    const body =
-safeText(r[COL.PAYER_NAME], 20) + ' 您好：\n' +
-'\n' +
-'已收到 ' + safeText(r[COL.STUDENT], 20) + ' 的營隊費用，報名程序完成，正式錄取。\n' +
-'\n' +
-'── 報名資訊 ──\n' +
-'營隊：' + CONFIG.CAMP_NAME + '\n' +
-'日期：' + CONFIG.CAMP_DATE + '\n' +
-'時段：' + safeText(r[COL.SLOT], 40) + '\n' +
-'實收金額：NT$ ' + amt.total + '\n' +
-'收款日期：' + paidStr + '\n' +
-(amt.hasReferrer
-  ? '\n※ 您填寫的推薦人優惠 NT$ ' + amt.refundable + ' 未含在上方金額內，\n' +
-    '　 將於開課第一天在報到處以現金退還，不需另外申請。\n'
-  : '') +
-'\n' +
-'── 接下來 ──\n' +
-'開課前我們會再寄一封行前通知信，說明當天時間、地點與需要準備的東西。\n' +
-'在那之前不需要做任何事。\n' +
-'\n' +
-'本營隊無法開立統一發票，如需收據請直接回覆本信。\n' +
-'如有任何問題，也歡迎直接回覆本信。\n' +
-'\n' +
-'Stay Young 台北羽球冬令營\n' +
-CONFIG.REPLY_EMAIL;
+    const item = {
+      name: safeText(r[COL.STUDENT], 20),
+      slot: safeText(r[COL.SLOT], 40),
+      total: amt.total,
+      refundable: referrerIsValid_(rows, r[COL.REFERRER]) ? amt.refundable : 0
+    };
+    const body = buildPaidConfirmBody_(safeText(r[COL.PAYER_NAME], 20), [item], paidStr);
     sendMail_({
       to: to,
-      subject: '【' + CONFIG.CAMP_NAME + '】繳費確認｜' + safeText(r[COL.STUDENT], 20) + ' 已完成報名',
+      subject: '【' + CONFIG.CAMP_NAME + '】繳費確認・正式錄取',
       body: body,
       replyTo: CONFIG.REPLY_EMAIL,
       name: 'Stay Young 台北羽球冬令營'
@@ -1001,6 +1090,137 @@ CONFIG.REPLY_EMAIL;
            '，收款日期 ' + paidStr + '）';
   }
   return '❌ 找不到學員「' + studentName + '」。請確認姓名與 Sheet 上完全一致。';
+}
+
+// ══════════════════════════════════════════
+// 收款確認信自動寄送（Ryan 2026-12-23 同意）
+//
+// Ryan 在 Sheet 的 AD 欄「已收款（Ryan 勾）」打勾 ＝ 他已核對銀行入帳。
+// 這支每小時跑一次，把打了勾、還沒寄過確認信的正取學員寄一寄，
+// 讓家長從打勾到收信不超過一小時，不必等人有空、也不管家長有沒有回信。
+//
+// 刻意不做的事：
+// ・不自己判斷錢有沒有進來 —— 只信那個勾。程式碰不到銀行。
+// ・AA 欄（繳費通知）開頭是「手動」的列不自動寄：金額是人工談的（例：簡廷宇 1,700），
+//   calcAmount() 算出來的數字會跟實收不一樣。這種只在回傳值列出來叫人處理。
+// ・一次最多 AUTO_CONFIRM_MAX 封，避免一次爆掉整批或撞 Gmail 配額。
+// ・寄失敗不註記，下一輪會再試；註記寫在寄出成功之後。
+//
+// 讀錯欄位的後果是整批亂寄，所以開頭先核對第 30 欄的標題，不對就中止。
+// ══════════════════════════════════════════
+const AUTO_CONFIRM_MARK = '繳費確認信已寄';
+const AUTO_CONFIRM_MAX  = 30;
+
+function autoConfirmPaid() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return '⏸ 另一個執行正在進行，這次跳過。';
+  try {
+    const sheet = getSheet_();
+    const rows  = sheet.getDataRange().getValues();
+    const head30 = String((rows[0] || [])[PAID_COL - 1] || '').trim();
+    if (head30 !== MANUAL_HEADERS[0]) {
+      throw new Error('第 ' + PAID_COL + ' 欄的標題是「' + (head30 || '(空白)') + '」，不是「' +
+        MANUAL_HEADERS[0] + '」。欄位可能被插入或搬動過 —— 為免讀錯欄位把確認信亂寄，已中止，' +
+        '沒有寄出任何信。請先修正 Sheet，或更新程式裡的 PAID_COL。');
+    }
+    const paidStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd');
+    const groups = {};      // 繳款人信箱（小寫）→ 這次要合併成一封的資料
+    const order  = [];
+    const manual = [];
+    let picked = 0;
+
+    for (let i = 1; i < rows.length && picked < AUTO_CONFIRM_MAX; i++) {
+      const r = rows[i];
+      if (String(r[COL.STUDENT] || '').trim() === '') continue;
+      if (String(r[COL.STATUS]  || '').trim() !== '正取') continue;
+      if (r[PAID_COL - 1] !== true) continue;                 // 只認真正的勾，字串 'TRUE' 不算
+      if (String(r[SYSMSG_COL - 1] || '').indexOf(AUTO_CONFIRM_MARK) >= 0) continue;
+      const who = String(r[COL.STUDENT]).trim();
+      if (String(r[NOTICE_COL - 1] || '').trim().indexOf('手動') === 0) {
+        manual.push(who + '（繳費通知是手動談的金額）');
+        continue;
+      }
+      const to = String(r[COL.PAYER_EMAIL] || '').trim() || String(r[COL.EMAIL] || '').trim();
+      if (!to) { manual.push(who + '（沒有可寄送的信箱）'); continue; }
+      const key = to.toLowerCase();
+      if (!groups[key]) {
+        groups[key] = { to: to, payerName: safeText(r[COL.PAYER_NAME], 20),
+                        items: [], rows: [], bcc: {} };
+        order.push(key);
+      }
+      const amt = calcAmount(r);
+      groups[key].items.push({
+        name: safeText(r[COL.STUDENT], 20),
+        slot: safeText(r[COL.SLOT], 40),
+        total: amt.total,
+        refundable: referrerIsValid_(rows, r[COL.REFERRER]) ? amt.refundable : 0
+      });
+      groups[key].rows.push(i + 1);
+      const notifyEmail = String(r[COL.EMAIL] || '').trim();
+      if (notifyEmail && notifyEmail.toLowerCase() !== key) groups[key].bcc[notifyEmail] = 1;
+      picked++;
+    }
+
+    let mails = 0, people = 0;
+    const failed = [];
+    order.forEach(function (key) {
+      const g = groups[key];
+      const who = g.items.map(function (x) { return x.name; }).join('＋');
+      try {
+        const opts = {
+          to: g.to,
+          subject: '【' + CONFIG.CAMP_NAME + '】繳費確認・正式錄取',
+          body: buildPaidConfirmBody_(g.payerName, g.items, paidStr),
+          replyTo: CONFIG.REPLY_EMAIL,
+          name: 'Stay Young 台北羽球冬令營'
+        };
+        const bcc = Object.keys(g.bcc);
+        if (bcc.length) opts.bcc = bcc.join(',');
+        sendMail_(opts);
+        mails++;
+      } catch (mailErr) {
+        failed.push(who + '：' + mailErr.message);
+        return;                      // 沒寄出去就不註記，下一輪再試
+      }
+      const stamp = AUTO_CONFIRM_MARK + ' ' +
+        Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm') + '（自動）';
+      g.rows.forEach(function (rowNo) {
+        const cell = sheet.getRange(rowNo, SYSMSG_COL);
+        const old  = String(cell.getValue() || '');
+        cell.setValue((old ? old + '；' : '') + stamp);
+        people++;
+      });
+    });
+
+    const msg = '寄出 ' + mails + ' 封（' + people + ' 位學員）' +
+      (manual.length ? '｜需人工處理：' + manual.join('、') : '') +
+      (failed.length ? '｜寄送失敗：' + failed.join(' / ') : '') +
+      (picked >= AUTO_CONFIRM_MAX
+        ? '｜已達單次上限 ' + AUTO_CONFIRM_MAX + ' 位，剩下的下一輪再寄' : '');
+    Logger.log(msg);
+    return msg;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 安裝「每小時跑一次 autoConfirmPaid」的時間觸發器。
+ * 先刪掉同名舊觸發器，所以重複執行不會疊出第二個、不會重複寄信。
+ * ⚠️ 需要「管理指令碼觸發器」權限：重貼後第一次執行會跳 Google 授權，要按同意，
+ *    不同意就不會有觸發器，Sheet 打勾也不會自動寄信。
+ */
+function installAutoConfirmTrigger() {
+  let removed = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'autoConfirmPaid') { ScriptApp.deleteTrigger(t); removed++; }
+  });
+  ScriptApp.newTrigger('autoConfirmPaid').timeBased().everyHours(1).create();
+  const msg = '✅ 已建立每小時執行 autoConfirmPaid 的觸發器' +
+              (removed ? '（先刪掉 ' + removed + ' 個舊的同名觸發器）' : '') +
+              '。下一步：在 Sheet 的 AD 欄打勾，一小時內家長就會收到確認信。';
+  Logger.log(msg);
+  return msg;
 }
 
 // ══════════════════════════════════════════
