@@ -279,6 +279,17 @@ function checkSetup() {
   } catch (e) {
     out.push('❌ 讀不到觸發器清單（權限可能還沒授權）：' + e.message);
   }
+  try {
+    const tplSheet = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName(TEMPLATE_SHEET_NAME);
+    const n = ScriptApp.getProjectTriggers().filter(function (t) {
+      return t.getHandlerFunction() === 'sendApprovedTemplates';
+    }).length;
+    out.push((tplSheet && n === 1 ? '✅' : '❌') + ' 模板回信：分頁「' + TEMPLATE_SHEET_NAME + '」' +
+             (tplSheet ? '存在' : '不存在') + '、sendApprovedTemplates 觸發器 ' + n + ' 個' +
+             (tplSheet && n === 1 ? '（每 15 分鐘）' : '（應為 1 個）→ 請執行 installTemplateTrigger()'));
+  } catch (e) {
+    out.push('❌ 讀不到模板回信的設定：' + e.message);
+  }
   out.push(VENUE_CONFIRMED ? '✅ 場地已正式確認（VENUE_CONFIRMED=true），繳費通知可寄送'
                            : '⏸ 場地尚待校方正式確認（VENUE_CONFIRMED=false），繳費通知會被擋下 — 這是刻意的');
   const msg = out.join('\n');
@@ -789,7 +800,7 @@ function jsonResponse(obj) {
 // 指紋是 SHA-256 的前 8 碼，不可逆 → 不會洩漏 Sheet ID 或 LINE 邀請連結本身。
 // doGet 是公開端點（誰可以存取＝所有人），所以這裡只放不敏感的值。
 // ══════════════════════════════════════════
-const SCRIPT_VERSION = '2026-12-24';
+const SCRIPT_VERSION = '2026-12-25';
 
 /** 取字串的 SHA-256 前 8 碼（16 進位）。空值或仍是佔位字串回 'unset' */
 function fingerprint_(v) {
@@ -1219,6 +1230,270 @@ function installAutoConfirmTrigger() {
   const msg = '✅ 已建立每小時執行 autoConfirmPaid 的觸發器' +
               (removed ? '（先刪掉 ' + removed + ' 個舊的同名觸發器）' : '') +
               '。下一步：在 Sheet 的 AD 欄打勾，一小時內家長就會收到確認信。';
+  Logger.log(msg);
+  return msg;
+}
+
+// ══════════════════════════════════════════
+// 家長常見來信：模板回信（Ryan 2026-12-25 核可文字與流程）
+//
+// 流程：Claude 每小時檢查信箱 → 在「模板待寄」分頁寫一列並通報 Ryan
+//       → Ryan 點頭（把「核准」打勾）→ 這支每 15 分鐘跑一次，用 985 回在家長原信串裡，
+//         並在「報名名單」該學員的備註附加一句。
+//
+// 刻意不做的事：
+// ・不自己判斷該不該回 —— 只認「核准」欄真正的勾，字串 'TRUE' 不算。
+// ・只寄給報名名單上登記的信箱：姓名＋家長信箱要對得到同一列。信裡可能有健康資訊，
+//   所以原信串裡也只回「這個信箱寄來的那一封」；找不到就另寄新信到家長信箱。
+// ・寄出前先在「系統訊息」寫「寄送中」。執行到一半被中斷的列會停在這個狀態、不會自動重寄，
+//   要人看過寄件備份再決定（清掉系統訊息＝允許重寄）。寧可少寄，不要重複寄。
+// ・「核准」打勾框只補在有資料的那一列，不整欄預填（見 PAID_COL 上方的第 997 列事故）。
+// ══════════════════════════════════════════
+const TEMPLATE_SHEET_NAME = '模板待寄';
+const TEMPLATE_HEADERS = ['建立時間', 'threadId', '家長信箱', '學員', '類型',
+                          '帶入1', '帶入2', '核准（打勾）', '寄出時間', '系統訊息'];
+const TCOL = { TIME: 0, THREAD: 1, EMAIL: 2, STUDENT: 3, TYPE: 4,
+               ARG1: 5, ARG2: 6, APPROVED: 7, SENT_AT: 8, SYSMSG: 9 };
+const TEMPLATE_MAX     = 20;         // 一次最多寄幾封
+const TEMPLATE_SENDING = '寄送中';
+
+/**
+ * 四種模板。body 是稱呼與署名之間的內文，note 是附加到報名名單備註欄的那一句。
+ * needArg：帶入1 空白就不寄，避免寄出「接送人：。」這種信。
+ */
+const TEMPLATES = {
+  '借球拍': {
+    body: function (x) {
+      return '收到，已幫 ' + x.student + '（' + x.arg1 + '）登記借用羽球拍，' +
+             '營隊期間現場會準備好球拍，當天不需要另外攜帶。\n' +
+             '如有其他問題，歡迎直接回覆本信。';
+    },
+    note: function () { return '借拍'; }
+  },
+  '接送': {
+    needArg: '接送人姓名',
+    body: function (x) {
+      return '收到，已記下 ' + x.student + ' 的接送人：' + x.arg1 + '。' +
+             '接送時請接送人向教練報上學員姓名；若臨時有變動，再麻煩回信或在 LINE 群組告知。';
+    },
+    note: function (x) { return '接送人：' + x.arg1; }
+  },
+  '身體狀況': {
+    needArg: '狀況描述',
+    body: function (x) {
+      return '收到，已將 ' + x.student + ' 的狀況（' + x.arg1 + '）記錄下來，並轉告帶班教練。' +
+             '營隊期間若有任何狀況，我們會第一時間與您聯絡。';
+    },
+    note: function (x) { return '身體：' + x.arg1 + '（已轉教練）'; }
+  },
+  '收據': {
+    body: function (x) {
+      return '收到，我們會為 ' + x.student + ' 開立收據（本營隊無法開立統一發票），' +
+             '收據會在營隊期間於接送時現場交給您。\n' +
+             '如有其他問題，歡迎直接回覆本信。';
+    },
+    note: function () { return '需收據'; }
+  }
+};
+
+/** 取得「模板待寄」分頁，沒有就建立（只寫標題列，不預填任何資料列） */
+function getTemplateSheet_() {
+  const ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+  let sheet = ss.getSheetByName(TEMPLATE_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(TEMPLATE_SHEET_NAME, ss.getNumSheets());
+    sheet.getRange(1, 1, 1, TEMPLATE_HEADERS.length).setValues([TEMPLATE_HEADERS]);
+    sheet.setFrozenRows(1);
+    // threadId 是 16 進位字串，像 19400000000000e5 會被當成科學記號 → 整欄設純文字格式。
+    // 只設格式不寫值，不會影響 getLastRow()。
+    sheet.getRange(1, TCOL.THREAD + 1, sheet.getMaxRows(), 1).setNumberFormat('@');
+  }
+  return sheet;
+}
+
+/** 標題列與預期不符就 throw。讀錯欄位的後果是寄錯人，寧可整批不寄 */
+function assertTemplateHeaders_(tplHead, regHead) {
+  TEMPLATE_HEADERS.forEach(function (h, i) {
+    const actual = String(tplHead[i] == null ? '' : tplHead[i]).trim();
+    if (actual !== h) {
+      throw new Error('「' + TEMPLATE_SHEET_NAME + '」第 ' + (i + 1) + ' 欄應為「' + h +
+        '」，實際是「' + (actual || '(空白)') + '」。已中止，沒有寄出任何信。');
+    }
+  });
+  [COL.STUDENT, COL.EMAIL, COL.PAYER_NAME, COL.PAYER_EMAIL, COL.NOTES].forEach(function (c) {
+    const actual = String(regHead[c] == null ? '' : regHead[c]).trim();
+    if (actual !== EXPECTED_HEADERS[c]) {
+      throw new Error('「' + CONFIG.SHEET_NAME + '」第 ' + (c + 1) + ' 欄應為「' + EXPECTED_HEADERS[c] +
+        '」，實際是「' + (actual || '(空白)') + '」。已中止，沒有寄出任何信。');
+    }
+  });
+}
+
+/** 用姓名＋家長信箱（收信信箱或繳款人信箱）找報名列，回傳 0-based 索引；找不到回 -1 */
+function findStudentRow_(rows, student, email) {
+  const mail = String(email).trim().toLowerCase();
+  if (!student || !mail) return -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][COL.STUDENT] || '').trim() !== student) continue;
+    if (String(rows[i][COL.EMAIL] || '').trim().toLowerCase() === mail ||
+        String(rows[i][COL.PAYER_EMAIL] || '').trim().toLowerCase() === mail) return i;
+  }
+  return -1;
+}
+
+/** 從「王媽媽 <a@b.com>」取出小寫的 a@b.com */
+function bareEmail_(v) {
+  const s = String(v == null ? '' : v);
+  const m = s.match(/<([^<>]+)>\s*$/);
+  return (m ? m[1] : s).trim().toLowerCase();
+}
+
+/**
+ * 信串裡最後一封由這位家長寄來的信；沒有就回 null。
+ * 不用 thread.reply()：它回的是「最後一封信的寄件人」，如果我們自己回過，就會寄給自己。
+ */
+function lastMessageFrom_(threadId, email) {
+  if (!threadId) return null;
+  let thread = null;
+  try { thread = GmailApp.getThreadById(threadId); } catch (e) { Logger.log('讀不到信串：' + e); }
+  if (!thread) return null;
+  const mail = String(email).trim().toLowerCase();
+  const msgs = thread.getMessages();
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (bareEmail_(msgs[i].getFrom()) !== mail) continue;
+    const replyTo = bareEmail_(msgs[i].getReplyTo());
+    if (!replyTo || replyTo === mail) return msgs[i];
+  }
+  return null;
+}
+
+/** 在備註欄附加一句。「—」是報名時的空值，直接取代；已經有同一句就不重複加 */
+function appendNote_(sheet, rowNo, note) {
+  const cell = sheet.getRange(rowNo, COL.NOTES + 1);
+  const old  = String(cell.getDisplayValue() || '').trim();
+  const parts = old.split('；').map(function (s) { return s.trim(); });
+  if (parts.indexOf(note) >= 0) return;
+  const next = (old && old !== '—') ? old + '；' + note : note;
+  cell.setValue(/^[=+\-@]/.test(next) ? "'" + next : next);   // 防公式注入，同 safeCell
+}
+
+/**
+ * 掃「模板待寄」，把「核准」打勾且還沒寄的列寄出去。由觸發器每 15 分鐘執行，也可手動執行。
+ */
+function sendApprovedTemplates() {
+  const tpl = getTemplateSheet_();
+  const isPending = function (r) {
+    return r[TCOL.APPROVED] === true && String(r[TCOL.SENT_AT]).trim() === '';
+  };
+  const lacksTick = function (r) {
+    return r[TCOL.APPROVED] === '' && String(r[TCOL.STUDENT]).trim() !== '';
+  };
+  // 先不拿鎖看一眼：這把鎖跟 doPost 共用，沒事做的時候不要擋到家長報名。
+  const peek = tpl.getDataRange().getValues().slice(1);
+  if (!peek.some(function (r) { return isPending(r) || lacksTick(r); })) return '沒有待寄的模板回信。';
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return '⏸ 另一個執行正在進行，這次跳過。';
+  try {
+    const range = tpl.getDataRange();
+    const vals  = range.getValues();
+    const text  = range.getDisplayValues();     // threadId 等欄位一律讀畫面上的文字
+    const reg   = getSheet_();
+    const rows  = reg.getDataRange().getValues();
+    assertTemplateHeaders_(text[0], rows[0] || []);
+
+    let sent = 0;
+    const skipped = [];
+    for (let i = 1; i < vals.length; i++) {
+      const rowNo = i + 1;
+      // insertCheckboxes() 會把值設成 false，所以只對空白的核准欄做
+      if (lacksTick(vals[i])) { tpl.getRange(rowNo, TCOL.APPROVED + 1).insertCheckboxes(); continue; }
+      if (!isPending(vals[i])) continue;
+      if (sent >= TEMPLATE_MAX) { skipped.push('已達單次上限 ' + TEMPLATE_MAX + ' 封，其餘下一輪再寄'); break; }
+
+      const student = text[i][TCOL.STUDENT].trim();
+      const email   = text[i][TCOL.EMAIL].trim();
+      const type    = text[i][TCOL.TYPE].trim();
+      const sysmsg  = text[i][TCOL.SYSMSG].trim();
+      const sysCell = tpl.getRange(rowNo, TCOL.SYSMSG + 1);
+      const skip = function (why) {
+        if (sysmsg !== why) sysCell.setValue(why);
+        skipped.push((student || '第 ' + rowNo + ' 列') + '：' + why);
+      };
+
+      if (sysmsg.indexOf(TEMPLATE_SENDING) === 0) {
+        skipped.push(student + '：上次寄到一半中斷，請查寄件備份；確定沒寄出再清空系統訊息');
+        continue;
+      }
+      const t = Object.prototype.hasOwnProperty.call(TEMPLATES, type) ? TEMPLATES[type] : null;
+      if (!t) { skip('類型看不懂：' + safeText(type, 20)); continue; }
+      const regIdx = findStudentRow_(rows, student, email);
+      if (regIdx < 0) { skip('對不到學員'); continue; }
+      const x = {
+        student: safeText(student, 20),
+        // 借球拍沒填時段就用報名名單上的
+        arg1: safeText(text[i][TCOL.ARG1], 200) ||
+              (type === '借球拍' ? safeText(rows[regIdx][COL.SLOT], 40) : '')
+      };
+      if (t.needArg && !x.arg1) { skip('帶入1 沒填（' + t.needArg + '）'); continue; }
+
+      const parent = safeText(rows[regIdx][COL.PAYER_NAME], 20) || '家長';
+      const body = parent + ' 您好：\n' + t.body(x) + '\n\n' +
+                   'Stay Young 台北羽球冬令營\n' + CONFIG.REPLY_EMAIL;
+      let how;
+      try {
+        assertSenderAlias_();
+        const msg = lastMessageFrom_(text[i][TCOL.THREAD].trim(), email);
+        sysCell.setValue(TEMPLATE_SENDING);
+        SpreadsheetApp.flush();
+        if (msg) {
+          msg.reply(body, { from: CONFIG.REPLY_EMAIL, replyTo: CONFIG.REPLY_EMAIL,
+                            name: 'Stay Young 台北羽球冬令營' });
+          how = '已回在原信串';
+        } else {
+          sendMail_({ to: email, subject: 'Re: 【台北羽球冬令營】', body: body,
+                      name: 'Stay Young 台北羽球冬令營' });
+          how = '找不到原信串，已另寄新信';
+        }
+      } catch (mailErr) {
+        skip('寄送失敗，下一輪再試：' + safeText(mailErr.message, 150));
+        continue;
+      }
+      sent++;
+      tpl.getRange(rowNo, TCOL.SENT_AT + 1).setValue(
+        Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm'));
+      try {
+        appendNote_(reg, regIdx + 1, t.note(x));
+      } catch (noteErr) {
+        how += '；備註沒寫進報名名單，請手動補：' + t.note(x);
+        Logger.log('備註寫入失敗：' + noteErr);
+      }
+      sysCell.setValue(how);
+      SpreadsheetApp.flush();
+    }
+
+    const msg = '模板回信寄出 ' + sent + ' 封' +
+                (skipped.length ? '｜' + skipped.join(' / ') : '');
+    Logger.log(msg);
+    return msg;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 安裝「每 15 分鐘跑一次 sendApprovedTemplates」的觸發器，並確保「模板待寄」分頁存在。
+ * 只刪同名的舊觸發器，不動 autoConfirmPaid 與 dailyBackup。
+ */
+function installTemplateTrigger() {
+  getTemplateSheet_();
+  let removed = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'sendApprovedTemplates') { ScriptApp.deleteTrigger(t); removed++; }
+  });
+  ScriptApp.newTrigger('sendApprovedTemplates').timeBased().everyMinutes(15).create();
+  const msg = '✅ 已建立每 15 分鐘執行 sendApprovedTemplates 的觸發器' +
+              (removed ? '（先刪掉 ' + removed + ' 個舊的同名觸發器）' : '') + '。';
   Logger.log(msg);
   return msg;
 }

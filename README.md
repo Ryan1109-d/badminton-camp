@@ -83,6 +83,7 @@ HTML 直接寫早鳥版本（沒有 JS 也讀得到正確價格），JS 只在�
 | `sendPaymentNotice` | 寄繳費通知 |
 | `sendCancelNotice` | 取消通知 |
 | `paymentIsPlaceholder` | 戶名還是佔位字串時擋住所有繳費通知 |
+| `sendApprovedTemplates` / `installTemplateTrigger` | 家長常見來信的模板回信：「模板待寄」分頁的「核准」打勾後，15 分鐘內用 985 回在原信串，並在報名名單備註附加一句。重貼後要跑一次 `installTemplateTrigger` |
 | `installDailyBackupTrigger` / `listTriggers` / `dailyBackup` | 每日備份（只留最近 14 份） |
 
 ## 安全機制
